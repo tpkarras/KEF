@@ -92,7 +92,7 @@ parent::__construct($message, 0, null);
 
 class OpenSSLError extends \Exception {
 
-public function __construct(int $message) {
+public function __construct() {
 
 $message = "OpenSSL function has returned false";
 

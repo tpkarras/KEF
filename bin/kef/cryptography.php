@@ -2,7 +2,7 @@
 namespace tpkarras\KEF;
 
 //Encrypt Data to KEF format
-function encryptData($data, array $passphrase, string $cipher, int $byte_range = 0, int $multi_encrypt_split = 0, string|null $aad = null, string|null $output = null){
+function encryptData($data, array $passphrase, string $cipher, int $byte_range = 0, int $multi_encrypt_split = 0, string|null $output = null){
 
 	if(empty($data) || empty($passphrase) || empty($cipher) || $byte_range < 0 || $multi_encrypt_split < 0 || is_string($output) && empty($output)){
 	
@@ -46,13 +46,6 @@ foreach($passphrase as $p){
 
 	}
 
-//Check if optional AAD string is empty
-	if(is_string($aad) && empty($aad)){
-	
-	throw new \tpkarras\KEF\Exceptions\ContentsCannotBeEmptyError();
-
-	}
-
 //Check if byte range is within the MIN/MAX range
 	if($byte_range != 0 && ($byte_range < \tpkarras\KEF\Settings\MIN_BYTES || $byte_range > \tpkarras\KEF\Settings\MAX_BYTES)){
 	
@@ -67,27 +60,47 @@ foreach($passphrase as $p){
 
 	}
 
+//Fix data path if Windows
+	if(is_string($data) && strpos(strtolower(PHP_OS), "win") !== false){
+		
+	$data = str_replace(["\t", "\n", "\r", "\v", "\e", "\f", "\x"], ["\\t", "\\n", "\\r", "\\v", "\\e", "\\f", "\\x"], $data);
+
+	}
+
 //Convert cipher to array for header insertion
 $cipher_octet = \tpkarras\KEF\Tools\convertCipher($cipher);
 
 //Check optional output path for forbidden characters, check if file exists and check if writable
 	if(!empty($output)){
 
+$slash = "/";
+
 		if(strpos(strtolower(PHP_OS), "win") !== false){
+		
+		$excluded_characters = "/[\<\>\:\|\?\*]|CON|PRN|AUX|NUL|COM1|COM2|COM3|COM4|COM5|COM6|COM7|COM8|COM9|LPT1|LPT2|LPT3|LPT4|LPT5|LPT6|LPT7|LPT8|LPT9/";
 
-		$excluded_characters = "/[\<\>\\\:\|\?\*]|CON|PRN|AUX|NUL|COM1|COM2|COM3|COM4|COM5|COM6|COM7|COM8|COM9|LPT1|LPT2|LPT3|LPT4|LPT5|LPT6|LPT7|LPT8|LPT9/";
+			if(strpos($output, "\\") !== false){
+			
+			$slash = "\\";
+			$output = str_replace(["\t", "\n", "\r", "\v", "\e", "\f", "\x"], ["\\t", "\\n", "\\r", "\\v", "\\e", "\\f", "\\x"], $output);
 
-			if(preg_match($excluded_characters, $output)){
+			}
+
+		foreach(explode($slash, $output) as $k => $v){
+		
+			if($k == 0 && preg_match("/^[A-Z]{1}\:$/", $v)){
 				
+			continue;
+			
+			}
+
+			if(preg_match($excluded_characters, $v)){
+			
 			throw new \tpkarras\KEF\Exceptions\InvalidValueError("Excluded characters found");
 
 			}
 			
-		$slash = "\\";
-
-		} else {
-			
-		$slash = "/";
+		}
 		
 		}
 
@@ -170,15 +183,7 @@ $cipher_octet = \tpkarras\KEF\Tools\convertCipher($cipher);
 //Prepare for encryption
 $current_data = "";
 
-	if(is_null($aad)){
-	
-	$aad = "";
-
-	}
-
 $current_range = 0;
-
-$octet_array = array(array());
 
 //Check if cipher supports IV
 $iv_l = \tpkarras\KEF\Tools\supportsIV($cipher);
@@ -204,6 +209,52 @@ $iv_l = \tpkarras\KEF\Tools\supportsIV($cipher);
 
 	}
 
+//Encode header
+$octets = "";
+$temp_octets = "";
+
+foreach($cipher_octet as $v){
+	
+$temp_octets .= \tpkarras\KEF\Tools\encodeOctet($v);
+
+}
+
+$octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
+
+$temp_octets = \tpkarras\KEF\Tools\encodeOctet($total_length);
+$octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
+
+
+$temp_octets = \tpkarras\KEF\Tools\encodeOctet($byte_range);
+$octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
+
+$temp_octets = \tpkarras\KEF\Tools\encodeOctet($multi_encrypt_split);
+$octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
+
+$temp_octets = "";
+
+foreach(str_split($content_type, 1) as $v){
+	
+$temp_octets .= \tpkarras\KEF\Tools\encodeOctet(\tpkarras\KEF\Tools\convertCharacter($v));
+
+}
+
+$octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
+
+$temp_octets = "";
+
+foreach(str_split($checksum, 2) as $v){
+	
+$temp_octets .= \tpkarras\KEF\Tools\encodeOctet(hexdec($v));
+
+}
+
+$octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
+
+$temp_octets = "";
+
+$length_octets = array();
+
 //Initialize passphrase
 $current_passphrase = reset($passphrase);
 
@@ -228,7 +279,7 @@ $tag = null;
 $r = fread($data, $byte_range);
 
 //Call encryption function
-$row = openssl_encrypt($r, $cipher, $current_passphrase, OPENSSL_RAW_DATA, $iv, $tag, $aad);
+$row = openssl_encrypt($r, $cipher, $current_passphrase, OPENSSL_RAW_DATA, $iv, $tag, $octets);
 
 	if(is_bool($row) || is_null($row)){
 	
@@ -239,7 +290,7 @@ $row = openssl_encrypt($r, $cipher, $current_passphrase, OPENSSL_RAW_DATA, $iv, 
 //Insert length characters
 $length = \tpkarras\KEF\Tools\convertCharacter(strlen($row));
 
-array_unshift($octet_array[0], strlen($length));
+array_unshift($length_octets, strlen($length));
 
 $row = $length.$row;
 
@@ -247,7 +298,7 @@ $row = $length.$row;
 	
 	$length = \tpkarras\KEF\Tools\convertCharacter(strlen($iv));
 
-	array_unshift($octet_array[0], strlen($length));
+	array_unshift($length_octets, strlen($length));
 
 	$row = $length.$iv.$row;
 
@@ -257,7 +308,7 @@ $row = $length.$row;
 	
 	$length = \tpkarras\KEF\Tools\convertCharacter(strlen($tag));
 
-	array_unshift($octet_array[0], strlen($length));
+	array_unshift($length_octets, strlen($length));
 
 	$row = $length.$tag.$row;
 
@@ -293,140 +344,18 @@ $current_range++;
 
 }
 
-//Header preperation
-
-//Content type
-$content_type = str_split($content_type, 1);
-
-foreach($content_type as $k => $v){
-	
-$content_type[$k] = \tpkarras\KEF\Tools\convertCharacter($v);
-
-}
-
-//Checksum
-$checksum = str_split($checksum, 2);
-
-foreach($checksum as $k => $v){
-	
-$checksum[$k] = hexdec($v);
-
-}
-
-//Array initialization
-array_unshift($octet_array, $cipher_octet, $total_length, $byte_range, $multi_encrypt_split, $content_type, $checksum);
-
-$octets = "";
-$current_octet = "";
+var_dump(strlen($octets));
 
 //Octet creation
-foreach($octet_array as $element){
+foreach($length_octets as $v){
 
-$length = 0;
-
-	if(is_array($element)){
-	
-	$key = 0;
-
-	}
-
-while(true){
-
-	if(!isset($number)){
-
-		if(isset($key)){
-	
-		$number = $element[$key];
-
-		} else {
-	
-		$number = $element;
-
-		}
-
-	}
-
-	if($number > 128){
-
-		if(is_string($length)){
-	
-		$length .= hex2bin(dechex(255));
-
-		} else {
-	
-		$current_octet .= hex2bin(dechex(255));
-
-		}
-
-	$number = $number - 128;
-
-	} else {
-
-	$number = dechex($number);
-
-		if(strlen($number) & 1){
-	
-		$number = "0".$number;
-
-		}
-
-		if(is_string($length)){
-
-		$length .= hex2bin($number);
-
-		$current_octet = $length.$current_octet;
-
-		$length = null;
-
-		$octets .= $current_octet;
-
-		$current_octet = "";
-
-		unset($number);
-
-		break;
-
-		} else {
-	
-		$current_octet .= hex2bin($number);
-
-		}
-
-	}
-
-	if(!is_string($length)){
-	
-	$length++;
-
-	}
-
-	if(is_string($number)){
-
-		if(isset($key) && isset($element[$key + 1])){
-	
-		$key++;
-
-		$number = $element[$key];
-
-		continue;
-
-		} else if($length > 0){
-	
-		$number = $length;
-
-		$length = "";
-
-		continue;
-
-		}
-
-	}
+$temp_octets .= \tpkarras\KEF\Tools\encodeOctet($v);
 
 }
 
-unset($key);
+$octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
 
-}
+var_dump(strlen($octets));
 
 //File creation
 	if(isset($file)){
@@ -485,6 +414,7 @@ private $cipher = null;
 private $checksum_original = null;
 private $checksum_kef = null;
 private $data_start = null;
+private $header_length = null;
 private $buffer_size = null;
 private $file_buffer = null;
 private $web_buffer = null;
@@ -882,7 +812,8 @@ $current_position++;
 		unset($checksum);
 
 		$octet_count = null;
-
+		$this->header_length = $current_position;
+		
 		continue;
 
 		} else if(count($this->size_array) == $octet_count){
@@ -921,6 +852,51 @@ public function __construct($data, int $buffer_size = 0, callable|null $file_buf
 	throw new \tpkarras\KEF\Exceptions\InvalidValueError();
 	
 	}
+	
+	if(is_string($data)){
+
+	$slash = "/";
+
+		if(strpos(strtolower(PHP_OS), "win") !== false){
+		
+		$excluded_characters = "/[\<\>\:\|\?\*]|CON|PRN|AUX|NUL|COM1|COM2|COM3|COM4|COM5|COM6|COM7|COM8|COM9|LPT1|LPT2|LPT3|LPT4|LPT5|LPT6|LPT7|LPT8|LPT9/";
+
+			if(strpos($data, "\\") !== false){
+			
+			$slash = "\\";
+			$data = str_replace(["\t", "\n", "\r", "\v", "\e", "\f", "\x"], ["\\t", "\\n", "\\r", "\\v", "\\e", "\\f", "\\x"], $data);
+
+			}
+
+		foreach(explode($slash, $data) as $k => $v){
+		
+			if($k == 0 && preg_match("/^[A-Z]{1}\:$/", $v)){
+				
+			continue;
+			
+			}
+
+			if(preg_match($excluded_characters, $v)){
+			
+			throw new \tpkarras\KEF\Exceptions\InvalidValueError("Excluded characters found");
+
+			}
+			
+		}
+		
+		}
+		
+	foreach(str_split($data) as $v){
+	
+		if(\tpkarras\KEF\Tools\convertCharacter($v) <= 31){
+
+		throw new \tpkarras\KEF\Exceptions\InvalidValueError("Excluded characters found");
+
+		}
+
+	}
+		
+	}
 
 	if(!is_null($web_buffer)){
 		
@@ -940,7 +916,7 @@ public function __construct($data, int $buffer_size = 0, callable|null $file_buf
 
 	curl_setopt($ch, CURLOPT_HTTPHEADER, ["Range: bytes=".$buffer_size * ($level - 1)."-".$buffer_size * $level - 1]);
 
-	curl_setopt($ch, CURLOPT_USERAGENT, "tpkarras/KEF/1.5.25.3 (https://github.com/tpkarras)");
+	curl_setopt($ch, CURLOPT_USERAGENT, "tpkarras/KEF/1.5.25.5 (https://github.com/tpkarras)");
 
 	curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 
@@ -1054,7 +1030,7 @@ $this->importData($data);
 }
 
 //Decryption function
-public function decrypt(array $passphrase, string|null $aad = null, int $start = 0, int $end = -1){
+public function decrypt(array $passphrase, int $start = 0, int $end = -1){
 
 	if(empty($passphrase)){
 	
@@ -1078,13 +1054,6 @@ foreach($passphrase as $p){
 	}
 
 }
-
-//Check if AAD is a non-empty string
-	if(is_string($aad) && empty($aad)){
-	
-	throw new \tpkarras\KEF\Exceptions\MissingRequiredParametersError();
-
-	}
 
 //Multiple passphrases requirement if file was encrypted with multi-encrypt feature
 	if($this->multi_encrypt_split > 0 && count($passphrase) == 1){
@@ -1115,6 +1084,8 @@ $data = $this->buffer($buffer_level);
 	$data = $data[2];
 
 	}
+
+$aad = substr($data, 0, $this->header_length);
 
 //Check if valid range
 

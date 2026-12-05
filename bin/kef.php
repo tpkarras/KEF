@@ -11,7 +11,8 @@ This code is licensed under the GNU General Public License v3.0
   }
 
 require("kef/settings.php");
-require("kef/characters.php");
-require("kef/ciphers.php");
+require("kef/tools/characters.php");
+require("kef/tools/ciphers.php");
+require("kef/tools/octets.php");
 require("kef/cryptography.php");
 require("kef/exceptions.php");
