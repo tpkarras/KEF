@@ -344,8 +344,6 @@ $current_range++;
 
 }
 
-var_dump(strlen($octets));
-
 //Octet creation
 foreach($length_octets as $v){
 
@@ -354,8 +352,6 @@ $temp_octets .= \tpkarras\KEF\Tools\encodeOctet($v);
 }
 
 $octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
-
-var_dump(strlen($octets));
 
 //File creation
 	if(isset($file)){
