@@ -1395,16 +1395,6 @@ $remaining = $this->buffer_size - $current_position;
 
 		}
 
-		if(!is_null($current_tag)){
-
-			if(is_null($aad)){
-
-			$aad = "";
-
-			}
-
-		}
-
 //Decrypt function
 
 	$decrypted = openssl_decrypt($current_data, $this->cipher, $current_passphrase, OPENSSL_RAW_DATA, $current_iv, $current_tag, $aad);
