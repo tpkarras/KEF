@@ -169,7 +169,7 @@ return $character_int[0];
 		$multiplier = 2;
 		$start = hexdec("E0");
 
-		} else if($character >= hexdec("00001000") && $character <= hexdec("001FFFFF")){
+		} else if($character >= hexdec("00010000") && $character <= hexdec("001FFFFF")){
 	
 		$multiplier = 3;
 		$start = hexdec("F0");
@@ -194,12 +194,12 @@ return $character_int[0];
 
 		if(isset($start)){
 
-		$temp_c .= dechex($start + ($character / pow(2, (6 * $multiplier))));
+		$temp_c .= str_pad(dechex($start + ($character >> (6 * $multiplier))), 2, '0', STR_PAD_LEFT);
 		unset($start);
 
 		} else {
 	
-		$temp_c .= dechex(hexdec("80") + ($character / pow(2, (6 * $multiplier)) % pow(2, 6)));
+		$temp_c .= str_pad(dechex(0x80 + (($character >> (6 * $multiplier)) & 0x3F)), 2, '0', STR_PAD_LEFT);
 
 		}
 
