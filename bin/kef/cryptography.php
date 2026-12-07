@@ -2,7 +2,7 @@
 namespace tpkarras\KEF;
 
 //Encrypt Data to KEF format
-function encryptData($data, array $passphrase, string $cipher, int $byte_range = 0, int $multi_encrypt_split = 0, string|null $output = null){
+function encryptData($data, array $passphrase, string $cipher, int $byte_range = 0, int $multi_encrypt_split = 0, string|null $output = null, callable|null $progress = null){
 
 	if(empty($data) || empty($passphrase) || empty($cipher) || $byte_range < 0 || $multi_encrypt_split < 0 || is_string($output) && empty($output)){
 	
@@ -221,9 +221,31 @@ $temp_octets .= \tpkarras\KEF\Tools\encodeOctet($v);
 
 $octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
 
-$temp_octets = \tpkarras\KEF\Tools\encodeOctet($total_length);
-$octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
+$temp_octets = "";
+$remainder_length = $total_length;
 
+while($remainder_length > 0){
+	
+	if($remainder_length >= 2147483647){
+
+	$temp_character = \tpkarras\KEF\Tools\convertCharacter(2147483647);
+	$remainder_length = $remainder_length - 2147483647;
+
+	} else {
+		
+	$temp_character = \tpkarras\KEF\Tools\convertCharacter($remainder_length);
+	$remainder_length = 0;
+
+	}
+
+$temp_octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_character)).$temp_character;
+	
+}
+
+unset($remainder_length);
+unset($temp_character);
+
+$octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
 
 $temp_octets = \tpkarras\KEF\Tools\encodeOctet($byte_range);
 $octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
@@ -253,11 +275,15 @@ $octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
 
 $temp_octets = "";
 
-$length_octets = array();
-$temp_length_octets = array();
-
 //Initialize passphrase
 $current_passphrase = reset($passphrase);
+
+	if(!is_null($progress)){
+		
+	$current_progress = 0;
+	$progress($current_progress, $total_length);
+	
+	}
 
 //Encryption loop
 while($current_range < intval(ceil($total_length / $byte_range))){
@@ -279,6 +305,12 @@ $tag = null;
 //Read data
 $r = fread($data, $byte_range);
 
+	if(!is_null($progress)){
+
+	$current_progress = $current_progress + strlen($r);
+		
+	}
+
 //Call encryption function
 $row = openssl_encrypt($r, $cipher, $current_passphrase, OPENSSL_RAW_DATA, $iv, $tag, $octets.\tpkarras\KEF\Tools\encodeOctet($current_range));
 
@@ -290,33 +322,22 @@ $row = openssl_encrypt($r, $cipher, $current_passphrase, OPENSSL_RAW_DATA, $iv, 
 
 //Insert length characters
 $length = \tpkarras\KEF\Tools\convertCharacter(strlen($row));
-
-array_unshift($temp_length_octets, strlen($length));
-
-$row = $length.$row;
+$row = \tpkarras\KEF\Tools\encodeOctet(strlen($length)).$length.$row;
 
 	if(!is_null($iv)){
 	
 	$length = \tpkarras\KEF\Tools\convertCharacter(strlen($iv));
-
-	array_unshift($temp_length_octets, strlen($length));
-
-	$row = $length.$iv.$row;
+	$row = \tpkarras\KEF\Tools\encodeOctet(strlen($length)).$length.$iv.$row;
 
 	}
 
 	if(preg_match("/gcm|ccm/", $cipher)){
 	
 	$length = \tpkarras\KEF\Tools\convertCharacter(strlen($tag));
-
-	array_unshift($temp_length_octets, strlen($length));
-
-	$row = $length.$tag.$row;
+	$row = \tpkarras\KEF\Tools\encodeOctet(strlen($length)).$length.$tag.$row;
 
 	}
 
-$length_octets = array_merge($length_octets, $temp_length_octets);
-$temp_length_octets = array();
 //Buffer
 array_push($buffer, strlen($row));
 fwrite($tmp, $row);
@@ -344,17 +365,22 @@ $current_range++;
 		}
 
 	}
+	
+	
+	if(!is_null($progress)){
+
+	$progress($current_progress, $total_length);
+		
+	}
 
 }
 
-//Octet creation
-foreach($length_octets as $v){
+	if(!is_null($progress)){
 
-$temp_octets .= \tpkarras\KEF\Tools\encodeOctet($v);
-
-}
-
-$octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
+	unset($current_progress);
+	unset($progress);
+		
+	}
 
 //File creation
 	if(isset($file)){
@@ -408,11 +434,9 @@ private $content_length = null;
 private $kef_length = null;
 private $byte_range = null;
 private $multi_encrypt_split = null;
-private $size_array = array();
 private $cipher = null;
 private $checksum_original = null;
 private $checksum_kef = null;
-private $data_start = null;
 private $header_length = null;
 private $buffer_size = null;
 private $file_buffer = null;
@@ -560,12 +584,6 @@ private function clearData(){
 
 	}
 
-	if(count($this->size_array) > 0){
-	
-	$this->size_array = array();
-
-	}
-
 }
 
 //Internal function to import data
@@ -635,11 +653,14 @@ $size_array_element = 0;
 $content_type = "";
 $checksum = "";
 $cipher = [];
+$tl_character_length = 0;
+$tl_character = "";
+$total_length = 0;
 
 //Load data
 while(true){
-	
-$number = hexdec(bin2hex(substr($data, $current_position, 1)));
+
+$byte = substr($data, $current_position, 1);
 
 $current_position++;
 
@@ -661,18 +682,47 @@ $current_position++;
 		}
 
 	}
+	
+	if(!is_null($octet_count) && is_null($this->content_length) && $tl_character_length > 0){
+
+	$tl_character .= $byte;
+	$tl_character_length--;
+	$octet_count--;
+	
+		if($tl_character_length == 0){
+
+		$total_length = $total_length + \tpkarras\KEF\Tools\convertCharacter($tl_character);
+		$tl_character = "";
+		
+		}
+		
+		if($octet_count == 0){
+		
+		$this->content_length = $total_length;
+		unset($total_length);
+		$octet_count = null;
+
+		}
+		
+	continue;
+	
+	} else {
+
+	$number = hexdec(bin2hex($byte));
+
+	}
 
 //Octet conversion
 	if($number == 255){
-	
+
 	$size_array_element = $size_array_element + ($number >> 1) + 1;
 
 	} else if($number <= 128){
-	
+
 	$size_array_element = $size_array_element + $number;
 
 		if(is_null($octet_count)){
-	
+
 		$octet_count = $size_array_element;
 
 		$size_array_element = 0;
@@ -693,50 +743,47 @@ $current_position++;
 	if(!is_null($octet_count)){
 
 		if(is_null($this->cipher) && isset($cipher)){
-	
+
 		array_push($cipher, $size_array_element);
 
 		$size_array_element = 0;
 
-		} else if(is_null($this->content_length) || is_null($this->byte_range) || is_null($this->multi_encrypt_split)){
+		} else if(is_null($this->content_length) && $tl_character_length == 0){
+				
+		$tl_character_length = $size_array_element;
+		$size_array_element = 0;
+		$octet_count--;
+		continue;
+			
+		} else if(is_null($this->byte_range) || is_null($this->multi_encrypt_split)){
 	
 		$octet_count--;
 
-		} else if(is_null($this->content_type) || is_null($this->checksum_original)){
+		} else if(is_null($this->content_type)){
 	
-			if(is_null($this->content_type)){
+		$content_type .= \tpkarras\KEF\Tools\convertCharacter($size_array_element);
+
+		$size_array_element = 0;
+
+		} else if(is_null($this->checksum_original)){
 	
-			$content_type .= \tpkarras\KEF\Tools\convertCharacter($size_array_element);
+		$octet_count--;
 
-			$size_array_element = 0;
+			if($number <= 128){
 
-			} else if(is_null($this->checksum_original)){
-	
-			$octet_count--;
+			$hex = dechex($size_array_element);
 
-				if($number <= 128){
-	
-				$hex = dechex($size_array_element);
+				if(strlen($hex) & 1){
 
-					if(strlen($hex) & 1){
-	
-					$hex = "0".$hex;
-
-					}
-
-				$checksum .= $hex;
-
-				$size_array_element = 0;
+				$hex = "0".$hex;
 
 				}
 
+			$checksum .= $hex;
+
+			$size_array_element = 0;
+
 			}
-
-		} else {
-	
-		array_push($this->size_array, $size_array_element);
-
-		$size_array_element = 0;
 
 		}
 
@@ -755,15 +802,6 @@ $current_position++;
 		}
 
 		unset($cipher);
-
-		$octet_count = null;
-
-		continue;
-
-		} else if(is_null($this->content_length) && $octet_count == 0){
-	
-		$this->content_length = $size_array_element;
-		$size_array_element = 0;
 
 		$octet_count = null;
 
@@ -813,10 +851,6 @@ $current_position++;
 		$octet_count = null;
 		$this->header_length = $current_position + $data_start;
 		
-		continue;
-
-		} else if(count($this->size_array) == $octet_count){
-
 		break;
 
 		}
@@ -825,15 +859,8 @@ $current_position++;
 
 }
 
-	if($current_position > 0){
-	
-	$data_start = $current_position + $data_start;
-
-	}
-
 unset($current_position);
-
-$this->data_start = $data_start;
+unset($data_start);
 
 }
 
@@ -915,7 +942,7 @@ public function __construct($data, int $buffer_size = 0, callable|null $file_buf
 
 	curl_setopt($ch, CURLOPT_HTTPHEADER, ["Range: bytes=".$buffer_size * ($level - 1)."-".$buffer_size * $level - 1]);
 
-	curl_setopt($ch, CURLOPT_USERAGENT, "tpkarras/KEF/1.5.26 (https://github.com/tpkarras)");
+	curl_setopt($ch, CURLOPT_USERAGENT, "tpkarras/KEF/1.5.26.1 (https://github.com/tpkarras)");
 
 	curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 
@@ -1029,7 +1056,7 @@ $this->importData($data);
 }
 
 //Decryption function
-public function decrypt(array $passphrase, int $start = 0, int $end = -1){
+public function decrypt(array $passphrase, int $start = 0, int $end = -1, bool $echo = false){
 
 	if(empty($passphrase)){
 	
@@ -1065,7 +1092,7 @@ $multi_encrypt_split = $this->multi_encrypt_split;
 
 //Decryption preperation
 
-$current_position = $this->data_start;
+$current_position = $this->header_length;
 
 $buffer_level = 1;
 $data = $this->buffer($buffer_level);
@@ -1246,8 +1273,6 @@ unset($trigger);
 
 $current_data = "";
 $current_length = null;
-
-$size_array_key = 0;
 $decrypted_data = "";
 
 	if($multi_encrypt_split > 0 && !isset($multi_encrypt_split_current)){
@@ -1272,7 +1297,34 @@ while(true){
 
 	if(is_null($current_length)){
 	
-	$length = $this->size_array[$size_array_key];
+	$size_array_element = 0;
+	$number = hexdec(bin2hex(substr($data, $current_position, 1)));
+	$current_position++;
+	
+	while(true){
+	
+		if($number == 255){
+
+		$size_array_element = $size_array_element + ($number >> 1) + 1;
+		$number = hexdec(bin2hex(substr($data, $current_position, 1)));
+		$current_position++;
+
+		} else if($number <= 128){
+
+		$size_array_element = $size_array_element + $number;
+		$length = $size_array_element;
+		unset($size_array_element);
+		break;
+
+		} else if ($number > 128){
+		
+		$this->clearData();
+
+		throw new \tpkarras\KEF\Exceptions\FileError(3);
+
+		}
+	
+	}
 
 	} else {
 	
@@ -1341,8 +1393,6 @@ $remaining = $this->buffer_size - $current_position;
 		$current_position = $current_position + $length;
 
 		}
-
-	$size_array_key++;
 
 	continue;
 
@@ -1444,15 +1494,31 @@ $remaining = $this->buffer_size - $current_position;
 
 //End
 		if($end_trigger == 0 && isset($trim)){
-
-		$decrypted = substr($decrypted, 0, $trim);
-		$decrypted_data .= $decrypted;
+		
+			if(!$echo){
+			
+			$decrypted = substr($decrypted, 0, $trim);
+			$decrypted_data .= $decrypted;
+			
+			} else {
+			
+			echo substr($decrypted, 0, $trim);
+				
+			}
 
 		unset($trim);
 
 		} else {
 
-		$decrypted_data .= $decrypted;
+			if(!$echo){
+			
+			$decrypted_data .= $decrypted;
+			
+			} else {
+			
+			echo $decrypted;
+				
+			}
 
 		}
 
@@ -1484,7 +1550,7 @@ $remaining = $this->buffer_size - $current_position;
 			}
 
 //Finally
-			if($end_trigger == 0 || !isset($this->size_array[$size_array_key])){
+			if($end_trigger == 0){
 
 			break;
 
@@ -1500,13 +1566,11 @@ $remaining = $this->buffer_size - $current_position;
 
 unset($started);
 
-	if($start == 0 && $end + 1 == $this->content_length && (strlen($decrypted_data) != $this->content_length || !hash_equals($this->checksum_original, md5($decrypted_data)))){
-	
-	throw new \tpkarras\KEF\Exceptions\NotFoundError();
+	if(!$echo){
+
+	return $decrypted_data;
 
 	}
-
-return $decrypted_data;
 
 }
 
