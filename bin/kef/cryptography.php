@@ -247,10 +247,10 @@ unset($temp_character);
 
 $octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
 
-$temp_octets = \tpkarras\KEF\Tools\encodeOctet($byte_range);
+$temp_octets = \tpkarras\KEF\Tools\convertCharacter($byte_range);
 $octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
 
-$temp_octets = \tpkarras\KEF\Tools\encodeOctet($multi_encrypt_split);
+$temp_octets = \tpkarras\KEF\Tools\convertCharacter($multi_encrypt_split);
 $octets .= \tpkarras\KEF\Tools\encodeOctet(strlen($temp_octets)).$temp_octets;
 
 $temp_octets = "";
@@ -653,15 +653,14 @@ $size_array_element = 0;
 $content_type = "";
 $checksum = "";
 $cipher = [];
-$tl_character_length = 0;
-$tl_character = "";
+$character_length = 0;
+$character = "";
 $total_length = 0;
-
+$is_solo_character = false;
 //Load data
 while(true){
 
 $byte = substr($data, $current_position, 1);
-
 $current_position++;
 
 //Buffer if end of data
@@ -682,24 +681,51 @@ $current_position++;
 		}
 
 	}
-	
-	if(!is_null($octet_count) && is_null($this->content_length) && $tl_character_length > 0){
 
-	$tl_character .= $byte;
-	$tl_character_length--;
+	if(!is_null($octet_count) && $character_length > 0){
+
+	$character .= $byte;
+	$character_length--;
 	$octet_count--;
 	
-		if($tl_character_length == 0){
-
-		$total_length = $total_length + \tpkarras\KEF\Tools\convertCharacter($tl_character);
-		$tl_character = "";
-		
+		if($character_length == 0 && is_null($this->content_length)){
+				
+		$total_length = $total_length + \tpkarras\KEF\Tools\convertCharacter($character);
+		$character = "";
+			
 		}
 		
 		if($octet_count == 0){
 		
-		$this->content_length = $total_length;
-		unset($total_length);
+			if(is_null($this->content_length)){
+					
+			$this->content_length = $total_length;
+			unset($total_length);
+			$is_solo_character = true;
+		
+			} else if(is_null($this->byte_range)){
+
+			$character = \tpkarras\KEF\Tools\convertCharacter($character);
+
+			if($character < \tpkarras\KEF\Settings\MIN_BYTES || $character > \tpkarras\KEF\Settings\MAX_BYTES){
+
+			$this->clearData();
+
+			throw new \tpkarras\KEF\Exceptions\InvalidValueError("Invalid byte range");
+
+			}
+
+		$this->byte_range = $character;
+		$character = "";
+			
+		} else if(is_null($this->multi_encrypt_split)){
+		
+		$this->multi_encrypt_split = \tpkarras\KEF\Tools\convertCharacter($character);
+		$character = "";
+		$is_solo_character = false;
+
+		}
+
 		$octet_count = null;
 
 		}
@@ -713,6 +739,7 @@ $current_position++;
 	}
 
 //Octet conversion
+
 	if($number == 255){
 
 	$size_array_element = $size_array_element + ($number >> 1) + 1;
@@ -724,15 +751,18 @@ $current_position++;
 		if(is_null($octet_count)){
 
 		$octet_count = $size_array_element;
-
 		$size_array_element = 0;
 
-		continue;
+			if(!$is_solo_character){
+
+			continue;
+			
+			}
 
 		}
 
 	} else if ($number > 128){
-	
+
 	$this->clearData();
 
 	throw new \tpkarras\KEF\Exceptions\FileError(3);
@@ -740,6 +770,7 @@ $current_position++;
 	}
 
 //Data population
+
 	if(!is_null($octet_count)){
 
 		if(is_null($this->cipher) && isset($cipher)){
@@ -748,17 +779,22 @@ $current_position++;
 
 		$size_array_element = 0;
 
-		} else if(is_null($this->content_length) && $tl_character_length == 0){
+		} else if((is_null($this->content_length) || is_null($this->byte_range) || is_null($this->multi_encrypt_split)) && $character_length == 0){
+
+			if($size_array_element > 0){
+			
+			$character_length = $size_array_element;
+			$size_array_element = 0;
+			$octet_count--;
+			
+			} else {
 				
-		$tl_character_length = $size_array_element;
-		$size_array_element = 0;
-		$octet_count--;
+			$character_length = $octet_count;
+			
+			}
+			
 		continue;
 			
-		} else if(is_null($this->byte_range) || is_null($this->multi_encrypt_split)){
-	
-		$octet_count--;
-
 		} else if(is_null($this->content_type)){
 	
 		$content_type .= \tpkarras\KEF\Tools\convertCharacter($size_array_element);
@@ -797,7 +833,7 @@ $current_position++;
 	
 		$this->clearData();
 
-		throw $e;
+		throw new \tpkarras\KEF\Exceptions\FileError(3);
 
 		}
 
@@ -806,32 +842,6 @@ $current_position++;
 		$octet_count = null;
 
 		continue;
-
-		} else if(is_null($this->byte_range) && $octet_count == 0){
-	
-			if($size_array_element < \tpkarras\KEF\Settings\MIN_BYTES || $size_array_element > \tpkarras\KEF\Settings\MAX_BYTES){
-	
-			$this->clearData();
-
-			throw new \tpkarras\KEF\Exceptions\InvalidValueError("Array size element not in range");
-
-			}
-
-		$this->byte_range = $size_array_element;
-
-		$size_array_element = 0;
-
-		$octet_count = null;
-
-		continue;
-
-		} else if(is_null($this->multi_encrypt_split) && $octet_count == 0){
-	
-		$this->multi_encrypt_split = $size_array_element;
-
-		$size_array_element = 0;
-
-		$octet_count = null;
 
 		} else if(is_null($this->content_type) && strlen($content_type) == $octet_count){
 	
@@ -942,7 +952,7 @@ public function __construct($data, int $buffer_size = 0, callable|null $file_buf
 
 	curl_setopt($ch, CURLOPT_HTTPHEADER, ["Range: bytes=".$buffer_size * ($level - 1)."-".$buffer_size * $level - 1]);
 
-	curl_setopt($ch, CURLOPT_USERAGENT, "tpkarras/KEF/1.5.26.1 (https://github.com/tpkarras)");
+	curl_setopt($ch, CURLOPT_USERAGENT, "tpkarras/KEF/1.5.26.2 (https://github.com/tpkarras)");
 
 	curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 

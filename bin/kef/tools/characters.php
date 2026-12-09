@@ -103,7 +103,13 @@ $c = hexdec($c);
 		unset($subtractor);
 
 		} else {
-	
+                
+			if ($c < hexdec("80") || $c > hexdec("BF")) {
+				
+			throw new \tpkarras\KEF\Exceptions\MalformedDataError();
+				
+			}
+				
 		$c = $c - hexdec("80");
 
 		}
