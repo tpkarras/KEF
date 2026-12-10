@@ -2,7 +2,7 @@
 namespace tpkarras\KEF;
 
 //Encrypt Data to KEF format
-function encryptData($data, array $passphrase, string $cipher, int $byte_range = 0, int $multi_encrypt_split = 0, string|null $output = null, callable|null $progress = null){
+function encryptData($data, array $passphrase, string $cipher, int $byte_range = 0, int $multi_encrypt_split = 0, $output = null, callable|null $progress = null){
 
 	if(empty($data) || empty($passphrase) || empty($cipher) || $byte_range < 0 || $multi_encrypt_split < 0 || is_string($output) && empty($output)){
 	
@@ -10,7 +10,7 @@ function encryptData($data, array $passphrase, string $cipher, int $byte_range =
 
 	}
 	
-	if(!is_resource($data) && !is_string($data)){
+	if(!is_resource($data) && !is_string($data) || !is_null($output) && !is_resource($output) && !is_string($output)){
 	
 	throw new \tpkarras\KEF\Exceptions\InvalidValueError();
 		
@@ -71,69 +71,83 @@ foreach($passphrase as $p){
 $cipher_octet = \tpkarras\KEF\Tools\convertCipher($cipher);
 
 //Check optional output path for forbidden characters, check if file exists and check if writable
-	if(!empty($output)){
-
-	$slash = "/";
-
-		if(strpos(strtolower(PHP_OS), "win") !== false){
+	if(!is_null($output)){
+	
+		if(is_string($output)){
 		
-		$excluded_characters = "/[\<\>\:\|\?\*]|CON|PRN|AUX|NUL|COM1|COM2|COM3|COM4|COM5|COM6|COM7|COM8|COM9|LPT1|LPT2|LPT3|LPT4|LPT5|LPT6|LPT7|LPT8|LPT9/";
+		$slash = "/";
 
-			if(strpos($output, "\\") !== false){
+			if(strpos(strtolower(PHP_OS), "win") !== false){
 			
-			$slash = "\\";
-			$output = str_replace(["\t", "\n", "\r", "\v", "\e", "\f", "\x"], ["\\t", "\\n", "\\r", "\\v", "\\e", "\\f", "\\x"], $output);
+			$excluded_characters = "/[\<\>\:\|\?\*]|CON|PRN|AUX|NUL|COM1|COM2|COM3|COM4|COM5|COM6|COM7|COM8|COM9|LPT1|LPT2|LPT3|LPT4|LPT5|LPT6|LPT7|LPT8|LPT9/";
 
-			}
-
-		foreach(explode($slash, $output) as $k => $v){
-		
-			if($k == 0 && preg_match("/^[A-Z]{1}\:$/", $v)){
+				if(strpos($output, "\\") !== false){
 				
-			continue;
+				$slash = "\\";
+				$output = str_replace(["\t", "\n", "\r", "\v", "\e", "\f", "\x"], ["\\t", "\\n", "\\r", "\\v", "\\e", "\\f", "\\x"], $output);
+
+				}
+
+			foreach(explode($slash, $output) as $k => $v){
+			
+				if($k == 0 && preg_match("/^[A-Z]{1}\:$/", $v)){
+					
+				continue;
+				
+				}
+
+				if(preg_match($excluded_characters, $v)){
+				
+				throw new \tpkarras\KEF\Exceptions\InvalidValueError("Excluded characters found");
+
+				}
+				
+			}
 			
 			}
 
-			if(preg_match($excluded_characters, $v)){
-			
+		foreach(str_split($output) as $v){
+		
+			if(\tpkarras\KEF\Tools\convertCharacter($v) <= 31){
+
 			throw new \tpkarras\KEF\Exceptions\InvalidValueError("Excluded characters found");
 
 			}
-			
+
 		}
+
+		if(strpos($output, $slash) !== false && !is_dir(preg_replace("/".preg_quote($slash)."[^".preg_quote($slash)."]+$/", "", $output))){
+
+		throw new \tpkarras\KEF\Exceptions\InvalidValueError("Not a directory");
 		
 		}
 
-	foreach(str_split($output) as $v){
-	
-		if(\tpkarras\KEF\Tools\convertCharacter($v) <= 31){
-
-		throw new \tpkarras\KEF\Exceptions\InvalidValueError("Excluded characters found");
+		if(is_file($output)){
+		
+		throw new \tpkarras\KEF\Exceptions\FileError(0);
 
 		}
 
-	}
+		if(file_put_contents($output, "") === false){
+		
+		throw new \tpkarras\KEF\Exceptions\FileError(1);
 
-	if(strpos($output, $slash) !== false && !is_dir(preg_replace("/".preg_quote($slash)."[^".preg_quote($slash)."]+$/", "", $output))){
+		}
 
-	throw new \tpkarras\KEF\Exceptions\InvalidValueError("Not a directory");
+		$file = fopen($output, "wb");
+
+		} else {
+		
+			if (isset(stream_get_meta_data($output)['uri']) && is_writable(stream_get_meta_data($output)['uri'])) {
+				
+			throw new \tpkarras\KEF\Exceptions\FileError(1);
+				
+			}
+		
+		$file = $output;
+		
+		}
 	
-	}
-
-	if(is_file($output)){
-	
-	throw new \tpkarras\KEF\Exceptions\FileError(0);
-
-	}
-
-	if(file_put_contents($output, "") === false){
-	
-	throw new \tpkarras\KEF\Exceptions\FileError(1);
-
-	}
-
-	$file = fopen($output, "wb");
-
 	}
 	
 //Create buffers
@@ -431,12 +445,10 @@ class KEFData {
 private $data = null;
 private $content_type = null;
 private $content_length = null;
-private $kef_length = null;
 private $byte_range = null;
 private $multi_encrypt_split = null;
 private $cipher = null;
 private $checksum_original = null;
-private $checksum_kef = null;
 private $header_length = null;
 private $buffer_size = null;
 private $file_buffer = null;
@@ -486,32 +498,16 @@ return $this->content_type;
 }
 
 //Content length for original and encrypted file
-public function getLength(bool $type = false){
-
-	if(!$type){
+public function getLength(){
 	
-	return $this->content_length;
-
-	} else {
-	
-	return $this->kef_length;
-
-	}
+return $this->content_length;
 
 }
 
 //Checksum for original and encrypted file
-public function getChecksum(bool $type = false){
+public function getChecksum(){
 
-	if(!$type){
-	
-	return $this->checksum_original;
-
-	} else {
-	
-	return $this->checksum_kef;
-
-	}
+return $this->checksum_original;
 
 }
 
@@ -548,21 +544,9 @@ private function clearData(){
 
 	}
 
-	if(!is_null($this->kef_length)){
-	
-	$this->kef_length = null;
-
-	}
-
 	if(!is_null($this->checksum_original)){
 	
 	$this->checksum_original = null;
-
-	}
-
-	if(!is_null($this->checksum_kef)){
-	
-	$this->checksum_kef = null;
 
 	}
 
@@ -592,14 +576,6 @@ private function importData($data){
 //Prepare data if file/URL/string
 	if(is_resource($data)){
 	
-	$this->kef_length = fstat($data)["size"];
-	
-	$checksum = hash_init('md5');
-	hash_update_stream($checksum, $data);
-	$this->checksum_kef = hash_final($checksum);
-	rewind($data);
-	unset($checksum);
-	
 	$this->data = $data;
 		
 	} else if(preg_match("/^https?\:\/\/(?:www\.)?[^\s]+(?:\.[a-z])+/", strtolower($data))){
@@ -610,24 +586,14 @@ private function importData($data){
 
 	} else if(is_file($data)){
 
-	$this->kef_length = filesize($data);
-
-	$this->checksum_kef = md5_file($data);
-
 	$this->data = fopen($data, "rb");
 
 	} else {
 
-	$this->checksum_kef = md5($data);
-
-	$this->kef_length = strlen($data);
-
 	$this->data = tmpfile();
 
 	fwrite($this->data, $data);
-
-	rewind($this->data);
-
+	
 	}
 
 //Preperation
@@ -637,10 +603,6 @@ $buffer_level = 1;
 $data = $this->buffer($buffer_level);
 
 	if(is_array($data)){
-
-	$this->checksum_kef = $data[0];
-
-	$this->kef_length = $data[1];
 
 	$data = $data[2];
 
@@ -952,7 +914,7 @@ public function __construct($data, int $buffer_size = 0, callable|null $file_buf
 
 	curl_setopt($ch, CURLOPT_HTTPHEADER, ["Range: bytes=".$buffer_size * ($level - 1)."-".$buffer_size * $level - 1]);
 
-	curl_setopt($ch, CURLOPT_USERAGENT, "tpkarras/KEF/1.5.26.2 (https://github.com/tpkarras)");
+	curl_setopt($ch, CURLOPT_USERAGENT, "tpkarras/KEF/1.5.26.3 (https://github.com/tpkarras)");
 
 	curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 
@@ -1066,7 +1028,96 @@ $this->importData($data);
 }
 
 //Decryption function
-public function decrypt(array $passphrase, int $start = 0, int $end = -1, bool $echo = false){
+public function decrypt(array $passphrase, int $start = 0, int $end = -1, $output = null){
+
+	if(!is_null($output) && !is_string($output) && !is_resource($output) && !is_bool($output)){
+		
+	throw new \tpkarras\KEF\Exceptions\InvalidValueError();
+		
+	}
+	
+	if (is_resource($output)){
+		
+		if(fstat($output)["size"] != 0){
+			
+		throw new \tpkarras\KEF\Exceptions\InvalidValueError("Output is not empty");
+		
+		}
+		
+	$uri = stream_get_meta_data($output)['uri'];
+		
+		if(isset($uri) && !preg_match("/\:\/\//", $uri) && !is_writable($uri)){
+				
+		throw new \tpkarras\KEF\Exceptions\FileError(1);
+		
+		}
+		
+	unset($uri);
+				
+	} else if(is_string($output)){
+		
+		$slash = "/";
+
+			if(strpos(strtolower(PHP_OS), "win") !== false){
+			
+			$excluded_characters = "/[\<\>\:\|\?\*]|CON|PRN|AUX|NUL|COM1|COM2|COM3|COM4|COM5|COM6|COM7|COM8|COM9|LPT1|LPT2|LPT3|LPT4|LPT5|LPT6|LPT7|LPT8|LPT9/";
+
+				if(strpos($output, "\\") !== false){
+				
+				$slash = "\\";
+				$output = str_replace(["\t", "\n", "\r", "\v", "\e", "\f", "\x"], ["\\t", "\\n", "\\r", "\\v", "\\e", "\\f", "\\x"], $output);
+
+				}
+
+			foreach(explode($slash, $output) as $k => $v){
+			
+				if($k == 0 && preg_match("/^[A-Z]{1}\:$/", $v)){
+					
+				continue;
+				
+				}
+
+				if(preg_match($excluded_characters, $v)){
+				
+				throw new \tpkarras\KEF\Exceptions\InvalidValueError("Excluded characters found");
+
+				}
+				
+			}
+			
+			}
+
+		foreach(str_split($output) as $v){
+		
+			if(\tpkarras\KEF\Tools\convertCharacter($v) <= 31){
+
+			throw new \tpkarras\KEF\Exceptions\InvalidValueError("Excluded characters found");
+
+			}
+
+		}
+
+		if(strpos($output, $slash) !== false && !is_dir(preg_replace("/".preg_quote($slash)."[^".preg_quote($slash)."]+$/", "", $output))){
+
+		throw new \tpkarras\KEF\Exceptions\InvalidValueError("Not a directory");
+		
+		}
+
+		if(is_file($output)){
+		
+		throw new \tpkarras\KEF\Exceptions\FileError(0);
+
+		}
+
+		if(file_put_contents($output, "") === false){
+		
+		throw new \tpkarras\KEF\Exceptions\FileError(1);
+
+		}
+
+		$output = fopen($output, "wb");
+
+		}
 
 	if(empty($passphrase)){
 	
@@ -1505,14 +1556,22 @@ $remaining = $this->buffer_size - $current_position;
 //End
 		if($end_trigger == 0 && isset($trim)){
 		
-			if(!$echo){
+			if(is_null($output)){
 			
 			$decrypted = substr($decrypted, 0, $trim);
 			$decrypted_data .= $decrypted;
 			
 			} else {
+				
+				if($output === true){
 			
-			echo substr($decrypted, 0, $trim);
+				echo substr($decrypted, 0, $trim);
+				
+				} else if(is_resource($output)){
+					
+				fwrite($output, substr($decrypted, 0, $trim));
+				
+				}
 				
 			}
 
@@ -1520,13 +1579,21 @@ $remaining = $this->buffer_size - $current_position;
 
 		} else {
 
-			if(!$echo){
+			if(is_null($output)){
 			
 			$decrypted_data .= $decrypted;
 			
 			} else {
+				
+				if($output === true){
 			
-			echo $decrypted;
+				echo $decrypted;
+				
+				} else if(is_resource($output)){
+					
+				fwrite($output, $decrypted);
+				
+				}
 				
 			}
 
@@ -1576,7 +1643,7 @@ $remaining = $this->buffer_size - $current_position;
 
 unset($started);
 
-	if(!$echo){
+	if(is_null($output)){
 
 	return $decrypted_data;
 
