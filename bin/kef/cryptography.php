@@ -1028,7 +1028,7 @@ $this->importData($data);
 }
 
 //Decryption function
-public function decrypt(array $passphrase, int $start = 0, int $end = -1, $output = null){
+public function decrypt(array $passphrase, int $start = 0, int $end = -1, $output = null, HashContext|null $hash = null){
 
 	if(!is_null($output) && !is_string($output) && !is_resource($output) && !is_bool($output)){
 		
@@ -1056,46 +1056,46 @@ public function decrypt(array $passphrase, int $start = 0, int $end = -1, $outpu
 				
 	} else if(is_string($output)){
 		
-		$slash = "/";
+	$slash = "/";
 
-			if(strpos(strtolower(PHP_OS), "win") !== false){
-			
-			$excluded_characters = "/[\<\>\:\|\?\*]|CON|PRN|AUX|NUL|COM1|COM2|COM3|COM4|COM5|COM6|COM7|COM8|COM9|LPT1|LPT2|LPT3|LPT4|LPT5|LPT6|LPT7|LPT8|LPT9/";
-
-				if(strpos($output, "\\") !== false){
-				
-				$slash = "\\";
-				$output = str_replace(["\t", "\n", "\r", "\v", "\e", "\f", "\x"], ["\\t", "\\n", "\\r", "\\v", "\\e", "\\f", "\\x"], $output);
-
-				}
-
-			foreach(explode($slash, $output) as $k => $v){
-			
-				if($k == 0 && preg_match("/^[A-Z]{1}\:$/", $v)){
-					
-				continue;
-				
-				}
-
-				if(preg_match($excluded_characters, $v)){
-				
-				throw new \tpkarras\KEF\Exceptions\InvalidValueError("Excluded characters found");
-
-				}
-				
-			}
-			
-			}
-
-		foreach(str_split($output) as $v){
+		if(strpos(strtolower(PHP_OS), "win") !== false){
 		
-			if(\tpkarras\KEF\Tools\convertCharacter($v) <= 31){
+		$excluded_characters = "/[\<\>\:\|\?\*]|CON|PRN|AUX|NUL|COM1|COM2|COM3|COM4|COM5|COM6|COM7|COM8|COM9|LPT1|LPT2|LPT3|LPT4|LPT5|LPT6|LPT7|LPT8|LPT9/";
 
+			if(strpos($output, "\\") !== false){
+			
+			$slash = "\\";
+			$output = str_replace(["\t", "\n", "\r", "\v", "\e", "\f", "\x"], ["\\t", "\\n", "\\r", "\\v", "\\e", "\\f", "\\x"], $output);
+
+			}
+
+		foreach(explode($slash, $output) as $k => $v){
+		
+			if($k == 0 && preg_match("/^[A-Z]{1}\:$/", $v)){
+				
+			continue;
+			
+			}
+
+			if(preg_match($excluded_characters, $v)){
+			
 			throw new \tpkarras\KEF\Exceptions\InvalidValueError("Excluded characters found");
 
 			}
+			
+		}
+		
+		}
+
+	foreach(str_split($output) as $v){
+	
+		if(\tpkarras\KEF\Tools\convertCharacter($v) <= 31){
+
+		throw new \tpkarras\KEF\Exceptions\InvalidValueError("Excluded characters found");
 
 		}
+
+	}
 
 		if(strpos($output, $slash) !== false && !is_dir(preg_replace("/".preg_quote($slash)."[^".preg_quote($slash)."]+$/", "", $output))){
 
@@ -1115,9 +1115,9 @@ public function decrypt(array $passphrase, int $start = 0, int $end = -1, $outpu
 
 		}
 
-		$output = fopen($output, "wb");
+	$output = fopen($output, "wb");
 
-		}
+	}
 
 	if(empty($passphrase)){
 	
@@ -1556,6 +1556,12 @@ $remaining = $this->buffer_size - $current_position;
 //End
 		if($end_trigger == 0 && isset($trim)){
 		
+			if(!is_null($hash)){
+				
+			hash_update($hash, substr($decrypted, 0, $trim));
+				
+			}
+		
 			if(is_null($output)){
 			
 			$decrypted = substr($decrypted, 0, $trim);
@@ -1566,6 +1572,7 @@ $remaining = $this->buffer_size - $current_position;
 				if($output === true){
 			
 				echo substr($decrypted, 0, $trim);
+				flush();
 				
 				} else if(is_resource($output)){
 					
@@ -1578,6 +1585,12 @@ $remaining = $this->buffer_size - $current_position;
 		unset($trim);
 
 		} else {
+			
+			if(!is_null($hash)){
+				
+			hash_update($hash, $decrypted);
+				
+			}
 
 			if(is_null($output)){
 			
@@ -1588,6 +1601,7 @@ $remaining = $this->buffer_size - $current_position;
 				if($output === true){
 			
 				echo $decrypted;
+				flush();
 				
 				} else if(is_resource($output)){
 					
